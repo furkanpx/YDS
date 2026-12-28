@@ -13,10 +13,12 @@
   const STORAGE_KEY = 'yds_60_camp_state_v1';
   const GH_CONFIG_KEY = 'yds_60_camp_gh_cfg_v1';
   const VAULT_PASS_KEY = 'yds_60_vault_pass_v1';
-  const ASSET_VER = '4';
+  const ASSET_VER = '5';
 
   window.YDS_CHUNKS = window.YDS_CHUNKS || {};
   const chunkPromises = {};
+  const extraBundlePromises = {};
+  const extraBundles = {};
 
   const DEFAULT_STATE = {
     theme: 'light',
@@ -25,8 +27,14 @@
     readPassages: [],        // ["d01_p1", ...]
     openedDays: [],          // [1, ...]
     vocabMemory: {},         // key -> { seen, correct, wrong, streak, flagged, status, lastTested, nextReview }
-    miniHistory: {},         // mini_01 -> { score, total, date, answers, byType }
+    miniHistory: {},         // mini_01 -> { score, total, date }
     miniTypeStats: {},       // "Cloze Test" -> { correct, total }
+    passageQResults: {},     // d01_p1 -> { chosen, ok, date }
+    drillStats: { correct: 0, total: 0 },
+    majorHistory: {},        // major_01 / marathon_12 -> { score, total, ydsScore, date, elapsedSec }
+    mistakeBank: {},         // qid -> { id, source, type, context, stem, options, answer, explanation, wrongCount, lastMissed }
+    clearedMistakes: 0,
+    studyDates: [],          // ["2026-12-28", ...]
     lastUpdated: 0
   };
 
@@ -37,12 +45,16 @@
   let sessionPassphrase = '';
   let autoSyncTimer = null;
 
-  // Vocab Test runtime
+  // Quiz & module runtimes
   let vocabSession = null;
-
-  // Mini-YDS runtime
   let miniSession = null;
   let miniTimerInterval = null;
+  let examHubTab = 'mini'; // 'mini' | 'major'
+  let goldenTab = 'drill'; // 'drill' | 'ref' | 'tactics'
+  let goldenRefSub = 'conj'; // 'conj' | 'prep' | 'pv'
+  let drillSession = null;
+  let mistakeSession = null;
+  let coachAction = null;
 
   /* ---------- Utilities ---------- */
   function loadState() {
@@ -56,6 +68,12 @@
         vocabMemory: parsed.vocabMemory || {},
         miniHistory: parsed.miniHistory || {},
         miniTypeStats: parsed.miniTypeStats || {},
+        passageQResults: parsed.passageQResults || {},
+        drillStats: parsed.drillStats || { correct: 0, total: 0 },
+        majorHistory: parsed.majorHistory || {},
+        mistakeBank: parsed.mistakeBank || {},
+        clearedMistakes: Number(parsed.clearedMistakes) || 0,
+        studyDates: Array.isArray(parsed.studyDates) ? parsed.studyDates : [],
         completedDays: Array.isArray(parsed.completedDays) ? parsed.completedDays : [],
         readPassages: Array.isArray(parsed.readPassages) ? parsed.readPassages : [],
         openedDays: Array.isArray(parsed.openedDays) ? parsed.openedDays : [],
@@ -176,6 +194,135 @@
       if (window.YDS_CHUNKS[dayNum]) return window.YDS_CHUNKS[dayNum];
       throw new Error(`Gün ${dayNum} pakette bulunamadı.`);
     });
+  }
+
+  function loadExtraBundle(name) {
+    if (extraBundles[name]) return Promise.resolve(extraBundles[name]);
+    const isEncrypted = window.YdsVault && window.YdsVault.isVaultMode();
+    if (!extraBundlePromises[name]) {
+      extraBundlePromises[name] = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = isEncrypted ? `data/${name}.enc.js?v=${ASSET_VER}` : `data/${name}.js?v=${ASSET_VER}`;
+        script.onload = async () => {
+          try {
+            if (isEncrypted) {
+              extraBundles[name] = await window.YdsVault.decryptBundle(name);
+            } else {
+              extraBundles[name] = window[`YDS_${name.toUpperCase()}`];
+            }
+            resolve(extraBundles[name]);
+          } catch (err) {
+            delete extraBundlePromises[name];
+            reject(err);
+          }
+        };
+        script.onerror = () => {
+          delete extraBundlePromises[name];
+          reject(new Error(`data/${name}${isEncrypted ? '.enc' : ''}.js yüklenemedi.`));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return extraBundlePromises[name];
+  }
+
+  /* ---------- Study Streak, Mistake Bank & 70+ YDS Estimator ---------- */
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function recordStudyToday() {
+    const k = todayKey();
+    if (!state.studyDates.includes(k)) {
+      state.studyDates.push(k);
+      if (state.studyDates.length > 180) state.studyDates = state.studyDates.slice(-180);
+    }
+  }
+
+  function computeStreak() {
+    if (!state.studyDates.length) return 0;
+    const set = new Set(state.studyDates);
+    const d = new Date();
+    const kToday = todayKey();
+    if (!set.has(kToday)) {
+      d.setDate(d.getDate() - 1);
+      const kYest = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (!set.has(kYest)) return 0;
+    }
+    let streak = 0;
+    while (true) {
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (!set.has(key)) break;
+      streak++;
+      d.setDate(d.getDate() - 1);
+    }
+    return streak;
+  }
+
+  function addMistake(entry) {
+    if (!entry || !entry.id) return;
+    const prev = state.mistakeBank[entry.id];
+    state.mistakeBank[entry.id] = {
+      id: entry.id,
+      source: entry.source || 'YDS',
+      type: entry.type || 'Soru',
+      context: entry.context || '',
+      stem: entry.stem || '',
+      options: entry.options || {},
+      answer: entry.answer || 'A',
+      explanation: entry.explanation || '',
+      wrongCount: (prev ? prev.wrongCount : 0) + 1,
+      lastMissed: Date.now()
+    };
+  }
+
+  function clearMistake(id) {
+    if (state.mistakeBank[id]) {
+      delete state.mistakeBank[id];
+      state.clearedMistakes = (state.clearedMistakes || 0) + 1;
+    }
+  }
+
+  function computeEstimatedYds() {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    Object.values(state.majorHistory || {}).forEach(h => {
+      if (h.total > 0) {
+        weightedSum += (h.score / h.total) * 100 * 4;
+        totalWeight += 4;
+      }
+    });
+    Object.values(state.miniHistory || {}).forEach(h => {
+      if (h.total > 0) {
+        weightedSum += (h.score / h.total) * 100 * 2;
+        totalWeight += 2;
+      }
+    });
+    const pqVals = Object.values(state.passageQResults || {});
+    if (pqVals.length >= 3) {
+      const pqAcc = pqVals.filter(x => x.ok).length / pqVals.length;
+      weightedSum += pqAcc * 100 * 1.5;
+      totalWeight += 1.5;
+    }
+    if ((state.drillStats && state.drillStats.total) >= 5) {
+      weightedSum += (state.drillStats.correct / state.drillStats.total) * 100 * 1.5;
+      totalWeight += 1.5;
+    }
+    if (totalWeight === 0) return null;
+    const raw = Math.round(weightedSum / totalWeight);
+    return Math.max(30, Math.min(98, raw));
+  }
+
+  function getWeakestQuestionType() {
+    let worst = null;
+    Object.entries(state.miniTypeStats || {}).forEach(([t, st]) => {
+      if (st.total >= 2) {
+        const pct = Math.round((st.correct / st.total) * 100);
+        if (!worst || pct < worst.pct) worst = { type: t, pct, total: st.total };
+      }
+    });
+    return worst;
   }
 
   /* ---------- View Routing ---------- */
@@ -300,16 +447,85 @@
 
     const badgeMini = document.getElementById('badgeMiniStats');
     const miniMeta = document.getElementById('miniCardMeta');
+    const majorDone = Object.keys(state.majorHistory || {}).length;
     if (badgeMini && miniMeta) {
       const sets = getMiniSets();
-      if (miniDone > 0) {
-        const scores = Object.values(state.miniHistory).map(x => x.score);
-        const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1);
-        badgeMini.textContent = `${miniDone}/${sets.length} Çözüldü`;
-        miniMeta.textContent = `Ortalama: ${avg}/12 · 12 ÖSYM soru türü`;
+      if (miniDone > 0 || majorDone > 0) {
+        badgeMini.textContent = `${miniDone} Mini · ${majorDone} Büyük`;
+        const allScores = [
+          ...Object.values(state.miniHistory).map(x => (x.score / x.total) * 100),
+          ...Object.values(state.majorHistory).map(x => (x.score / x.total) * 100)
+        ];
+        const avgPct = allScores.length ? Math.round(allScores.reduce((a, b) => a + b, 0) / allScores.length) : 0;
+        miniMeta.textContent = `Ortalama başarı: %${avgPct} · 12 Mini + 3 Büyük`;
       } else {
-        badgeMini.textContent = '12 Soru Türü';
-        miniMeta.textContent = `${sets.length} kademeli deneme · 60 → 85+`;
+        badgeMini.textContent = '12 Mini + 3 Büyük';
+        miniMeta.textContent = `${sets.length} Mini-YDS · 3×40 Büyük & 80 Maraton`;
+      }
+    }
+
+    // Golden Trio card meta
+    const gBadge = document.getElementById('badgeGoldenStats');
+    const gMeta = document.getElementById('goldenCardMeta');
+    if (gBadge && gMeta) {
+      const ds = state.drillStats || { correct: 0, total: 0 };
+      if (ds.total > 0) {
+        const pct = Math.round((ds.correct / ds.total) * 100);
+        gBadge.textContent = `${ds.total} soru · %${pct}`;
+        gMeta.textContent = `Bağlaç/Edat/PV matkabı + 12 taktik`;
+      } else {
+        gBadge.textContent = '180 Soru + Rehber';
+        gMeta.textContent = 'İlk 26 sorudan +10 puan odağı';
+      }
+    }
+
+    // Mistakes card meta
+    const mCount = Object.keys(state.mistakeBank || {}).length;
+    const mBadge = document.getElementById('badgeMistakesCount');
+    const mMeta = document.getElementById('mistakesCardMeta');
+    if (mBadge && mMeta) {
+      mBadge.textContent = mCount > 0 ? `${mCount} yanlış bekliyor` : 'Tertemiz ✓';
+      mBadge.className = `badge ${mCount > 0 ? 'badge-danger' : 'badge-ok'}`;
+      mMeta.textContent = state.clearedMistakes > 0
+        ? `${state.clearedMistakes} hata düzeltildi · aktif: ${mCount}`
+        : 'Aynı tuzağa sınavda düşme';
+    }
+
+    // Streak, Live Estimated YDS Score & Smart 70+ Coach Tip
+    const streak = computeStreak();
+    const streakEl = document.getElementById('homeStreakPill');
+    if (streakEl) streakEl.textContent = `🔥 ${streak} gün seri`;
+
+    const est = computeEstimatedYds();
+    const estEl = document.getElementById('homeEstScorePill');
+    if (estEl) {
+      if (est !== null) {
+        estEl.textContent = `🎯 Tahmini: ${est} YDS`;
+        estEl.className = `badge ${est >= 70 ? 'badge-ok' : 'badge-indigo'}`;
+      } else {
+        estEl.textContent = '🎯 Hedef: 70+ YDS';
+        estEl.className = 'badge badge-indigo';
+      }
+    }
+
+    const coachEl = document.getElementById('homeCoachTip');
+    if (coachEl) {
+      const weakest = getWeakestQuestionType();
+      if (mCount >= 4) {
+        coachEl.textContent = `🎯 70+ Önerisi: Hata Defterinde ${mCount} yanlış soru var — hemen tekrarlayıp kalıcı düzelt →`;
+        coachAction = () => openMistakesView();
+      } else if (vc.forgotten >= 6) {
+        coachEl.textContent = `🎯 70+ Önerisi: ${vc.forgotten} unutulan kelime birikti — 5 dakikalık kelime tekrarı yap →`;
+        coachAction = () => openVocabView({ mode: 'forgotten' });
+      } else if (weakest && weakest.pct < 68) {
+        coachEl.textContent = `🎯 70+ Önerisi: En zayıf soru türün "${weakest.type}" (%${weakest.pct}) — taktik kartına bak & matkap çöz →`;
+        coachAction = () => openGoldenView('tactics');
+      } else if (doneDays > 0 && doneDays % 5 === 0 && miniDone < Math.floor(doneDays / 5)) {
+        coachEl.textContent = `🎯 70+ Önerisi: ${doneDays}. günü bitirdin! Şimdi 12 soruluk Mini-YDS ile puanını ölç →`;
+        coachAction = () => openMiniYdsView('mini');
+      } else {
+        coachEl.textContent = `🎯 70+ Önerisi: Gün ${nextDay}'in 5 parçasını Türkçeye bakmadan okuyup parça sorularını çöz →`;
+        coachAction = () => openDay(nextDay);
       }
     }
   }
@@ -588,12 +804,58 @@
           <div class="paired-list">${pairedHtml}</div>
         </div>
 
+        ${p.question ? renderPassageQuestionBox(p) : ''}
+
         <!-- Passage Target Vocabulary -->
         <div class="vocab-block">
           <h3 class="vocab-block-title">Hedef YDS Kelimeleri (${(p.vocab || []).length}) · ★ ile Tekrara Ekle</h3>
           <div class="vocab-chips">${vocabChipsHtml}</div>
         </div>
       </article>
+    `;
+  }
+
+  function renderPassageQuestionBox(p) {
+    const q = p.question;
+    const prev = (state.passageQResults || {})[p.id];
+    const statusBadge = prev
+      ? (prev.ok ? '<span class="badge badge-ok">✓ Doğru</span>' : '<span class="badge badge-danger">✕ Yanlış (Defterde)</span>')
+      : '<span class="badge badge-indigo">1 Soru · A–E</span>';
+
+    return `
+      <div class="pq-box" data-pqpid="${p.id}">
+        <button type="button" class="pq-toggle-head" aria-expanded="false">
+          <span>📝 Parçanın ÖSYM Sorusu <small class="muted">(${esc(q.qType || 'Okuma')})</small></span>
+          <span class="btn-row" style="gap:6px;">${statusBadge}<span class="pq-caret">▾</span></span>
+        </button>
+        <div class="pq-body">
+          <p class="muted small" style="margin-bottom:8px;">Türkçeyi açmadan çözersen gerçek sınav refleksi kazanırsın.</p>
+          <p class="q-stem" style="font-size:1.02rem;margin-bottom:12px;">${esc(q.stem)}</p>
+          <div class="options-list">
+            ${['A', 'B', 'C', 'D', 'E'].map(L => {
+              let cls = '';
+              if (prev) {
+                if (L === q.answer) cls = 'correct';
+                else if (L === prev.chosen && !prev.ok) cls = 'wrong';
+              }
+              return `
+                <button type="button" class="opt-btn pq-opt ${cls}" data-opt="${L}" ${prev ? 'disabled' : ''}>
+                  <span class="opt-letter">${L}</span>
+                  <span>${esc(q.options[L])}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="pq-fb">
+            ${prev ? `
+              <div class="feedback-box ${prev.ok ? 'ok' : 'bad'}">
+                <strong>${prev.ok ? '✓ Doğru!' : `✕ Yanlış — Doğru Cevap: ${q.answer}`}</strong><br/>
+                ${esc(q.explanation)}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -744,13 +1006,77 @@
       });
     });
 
+    // Embedded Passage ÖSYM Question interaction
+    if (p.question) {
+      const pqBox = card.querySelector('.pq-box');
+      if (pqBox) {
+        const toggleHead = pqBox.querySelector('.pq-toggle-head');
+        const pqBody = pqBox.querySelector('.pq-body');
+        const caret = pqBox.querySelector('.pq-caret');
+        toggleHead.addEventListener('click', () => {
+          const isOpen = pqBody.classList.toggle('open');
+          toggleHead.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+          caret.textContent = isOpen ? '▴' : '▾';
+        });
+
+        pqBox.querySelectorAll('.pq-opt').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.passageQResults[p.id]) return;
+            const chosen = btn.dataset.opt;
+            const q = p.question;
+            const ok = chosen === q.answer;
+            recordStudyToday();
+            state.passageQResults[p.id] = { chosen, ok, date: Date.now() };
+            if (!state.miniTypeStats['Okuma Parçası']) state.miniTypeStats['Okuma Parçası'] = { correct: 0, total: 0 };
+            state.miniTypeStats['Okuma Parçası'].total++;
+            if (ok) {
+              state.miniTypeStats['Okuma Parçası'].correct++;
+              clearMistake(q.id);
+            } else {
+              addMistake({
+                id: q.id,
+                source: `Gün ${dayNum} · Parça ${p.num}`,
+                type: `Okuma (${q.qType || 'Parça'})`,
+                context: `${p.title}\n\n${p.sentences.map(s => s.en).join(' ')}`,
+                stem: q.stem,
+                options: q.options,
+                answer: q.answer,
+                explanation: q.explanation
+              });
+            }
+            saveState();
+
+            pqBox.querySelectorAll('.pq-opt').forEach(b => {
+              b.disabled = true;
+              if (b.dataset.opt === q.answer) b.classList.add('correct');
+              else if (b.dataset.opt === chosen && !ok) b.classList.add('wrong');
+            });
+            const badge = toggleHead.querySelector('.badge');
+            if (badge) {
+              badge.className = `badge ${ok ? 'badge-ok' : 'badge-danger'}`;
+              badge.textContent = ok ? '✓ Doğru' : '✕ Yanlış (Defterde)';
+            }
+            pqBox.querySelector('.pq-fb').innerHTML = `
+              <div class="feedback-box ${ok ? 'ok' : 'bad'}">
+                <strong>${ok ? '✓ Doğru!' : `✕ Yanlış — Doğru Cevap: ${q.answer}`}</strong><br/>
+                ${esc(q.explanation)}
+                ${!ok ? '<br/><small>📕 Bu soru otomatik olarak Yanlışlarım (Hata Defteri) bölümüne eklendi.</small>' : ''}
+              </div>
+            `;
+          });
+        });
+      }
+    }
+
     // Mark passage read
     const readBtn = card.querySelector('.btn-mark-read');
     readBtn.addEventListener('click', () => {
       const idx = state.readPassages.indexOf(p.id);
       const nowRead = idx === -1;
-      if (nowRead) state.readPassages.push(p.id);
-      else state.readPassages.splice(idx, 1);
+      if (nowRead) {
+        state.readPassages.push(p.id);
+        recordStudyToday();
+      } else state.readPassages.splice(idx, 1);
 
       readBtn.textContent = nowRead ? '✓ Okundu' : 'Okudum';
       readBtn.className = `btn btn-sm ${nowRead ? 'btn-ok' : 'btn-outline'} btn-mark-read`;
@@ -1241,7 +1567,7 @@
   }
 
   /* =========================================================================
-     TOP MODULE 2: MINI-YDS (ALL 12 OFFICIAL ÖSYM YDS QUESTION TYPES!)
+     TOP MODULE 3: EXAMS — MINI-YDS (12x12) + MAJOR EXAMS (3x40 & 80 MARATHON)
      ========================================================================= */
   function stopMiniTimer() {
     if (miniTimerInterval) {
@@ -1250,16 +1576,16 @@
     }
   }
 
-  function openMiniYdsView() {
+  function openMiniYdsView(defaultTab = 'mini') {
     showView('viewMiniYds');
     miniSession = null;
+    examHubTab = defaultTab;
     renderMiniYdsHub();
   }
 
-  function renderMiniYdsHub() {
+  async function renderMiniYdsHub() {
     const root = document.getElementById('miniYdsRoot');
     const sets = getMiniSets();
-    const doneIds = Object.keys(state.miniHistory);
 
     const officialTypes = [
       'Kelime Bilgisi', 'Dilbilgisi', 'Bağlaç & Edat', 'Cloze Test',
@@ -1284,68 +1610,195 @@
       `;
     }).join('');
 
-    root.innerHTML = `
-      <div class="panel-card">
-        <span class="eyebrow">GERÇEK ÖSYM YDS SİMÜLASYONU</span>
-        <h2 class="section-title">Mini-YDS · Her Soru Türünden 1 Soru (12 Soru)</h2>
-        <p class="muted" style="font-size:0.86rem;margin-top:4px;">Her Mini-YDS denemesi, ÖSYM YDS'deki 12 resmi soru türünün her birinden 1 soru içerir. 60 YDS'den 85+ YDS'ye kademeli zorlaşır.</p>
+    let majorHtml = '';
+    if (examHubTab === 'major') {
+      root.innerHTML = `<div class="loader-box">Büyük YDS denemeleri çözülüyor...</div>`;
+      try {
+        const majors = await loadExtraBundle('major_exams');
+        const h12 = state.majorHistory['marathon_12'];
+        const h23 = state.majorHistory['marathon_23'];
+        majorHtml = `
+          <div class="panel-card">
+            <span class="eyebrow">GERÇEK SÜRELİ KAMP DENEMELERİ</span>
+            <h2 class="section-title">3 Büyük Deneme (40 Soru · 90 dk) &amp; Tam 80 Soruluk Maraton</h2>
+            <p class="muted" style="font-size:0.86rem;margin-top:4px;">Gerçek ÖSYM YDS bölüm oranlarıyla hazırlanmış büyük sınavlar. 40 soruluk denemede her doğru <strong>2,5 puan</strong>, 80 soruluk Tam Maraton'da her doğru <strong>1,25 puan</strong> üzerinden hesaplanır.</p>
+            <div class="quiz-config-grid" style="margin-top:12px;">
+              <label class="field-label">Sınav Modu
+                <select id="majorModeSelect" class="select-input">
+                  <option value="exam">Gerçek Sınav Modu (Süreli · Sonuç En Sonda · Önerilen)</option>
+                  <option value="study">Anında Çözümlü Çalışma Modu</option>
+                </select>
+              </label>
+            </div>
+          </div>
 
-        <div class="quiz-config-grid" style="margin-top:14px;">
-          <label class="field-label">Çözüm Modu
-            <select id="miniModeSelect" class="select-input">
-              <option value="study">Anında Çözümlü Çalışma Modu (Önerilen)</option>
-              <option value="exam">Gerçek Sınav Modu (18 dk Sayaç · Sonuç En Sonda)</option>
-            </select>
-          </label>
-        </div>
+          <h3 class="section-title" style="margin-bottom:6px;">40 Soruluk Kamp Denemeleri (90 dk)</h3>
+          <div class="mini-sets-grid" style="margin-bottom:18px;">
+            ${majors.map(ex => {
+              const hist = state.majorHistory[ex.id];
+              return `
+                <article class="mini-set-card major-card" data-exid="${esc(ex.id)}" role="button" tabindex="0">
+                  <div class="day-card-top">
+                    <span class="badge badge-primary">Deneme ${ex.examNum}</span>
+                    <span class="badge badge-neutral">${esc(ex.band)}</span>
+                  </div>
+                  <strong style="font-size:0.94rem;">${esc(ex.title)}</strong>
+                  <span class="muted" style="font-size:0.78rem;">Önerilen: Gün ${ex.recommendedDay} · 40 Soru · 90 dk</span>
+                  <div class="day-dots">
+                    <span class="day-status-txt" style="color:${hist ? 'var(--ok)' : 'var(--indigo)'}">
+                      ${hist ? `✓ ${hist.score}/40 (${hist.ydsScore} Puan)` : '▶ Sınava Başla'}
+                    </span>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
 
-        <h3 class="vocab-block-title" style="margin-top:16px;">12 Soru Türü Performans Analizin</h3>
-        <div class="type-bars">${typeBarsHtml}</div>
-      </div>
-
-      <h3 class="section-title" style="margin-bottom:4px;">Mini-YDS Deneme Setleri (${sets.length})</h3>
-      <p class="section-sub">Her 5 günde bir 1 Mini-YDS çözerek kamp boyunca puan artışını ölç.</p>
-      <div class="mini-sets-grid">
-        ${sets.map(s => {
-          const hist = state.miniHistory[s.id];
-          return `
-            <article class="mini-set-card" data-mid="${esc(s.id)}" role="button" tabindex="0">
+          <h3 class="section-title" style="margin-bottom:6px;">Tam 80 Soruluk Gerçek YDS Maratonu (180 dk)</h3>
+          <div class="mini-sets-grid">
+            <article class="mini-set-card marathon-card" data-pair="12" role="button" tabindex="0">
               <div class="day-card-top">
-                <span class="badge badge-indigo">Deneme ${s.setNum}</span>
-                <span class="badge badge-neutral">${esc(s.band)}</span>
+                <span class="badge badge-indigo">80 Soru · 180 dk</span>
+                <span class="badge badge-neutral">65–78 YDS</span>
               </div>
-              <strong style="font-size:0.94rem;">${esc(s.title)}</strong>
-              <span class="muted" style="font-size:0.78rem;">Önerilen: Gün ${s.recommendedDay} sonrası · 12 Soru</span>
+              <strong style="font-size:0.94rem;">Tam YDS Maraton I (Deneme 1 + 2)</strong>
+              <span class="muted" style="font-size:0.78rem;">Gerçek ÖSYM 80 soru dağılımı · Net × 1,25</span>
               <div class="day-dots">
-                <span class="day-status-txt" style="color:${hist ? 'var(--ok)' : 'var(--indigo)'}">
-                  ${hist ? `✓ Son Skor: ${hist.score}/12 (%${Math.round((hist.score / 12) * 100)})` : '▶ Çözmeye Başla'}
+                <span class="day-status-txt" style="color:${h12 ? 'var(--ok)' : 'var(--indigo)'}">
+                  ${h12 ? `✓ ${h12.score}/80 (${h12.ydsScore} Puan)` : '▶ 180 dk Maratona Başla'}
                 </span>
               </div>
             </article>
-          `;
-        }).join('')}
+            <article class="mini-set-card marathon-card" data-pair="23" role="button" tabindex="0">
+              <div class="day-card-top">
+                <span class="badge badge-indigo">80 Soru · 180 dk</span>
+                <span class="badge badge-neutral">72–85+ YDS</span>
+              </div>
+              <strong style="font-size:0.94rem;">Tam YDS Maraton II (Deneme 2 + 3)</strong>
+              <span class="muted" style="font-size:0.78rem;">Zirve 75–85+ hedef simülasyonu · Net × 1,25</span>
+              <div class="day-dots">
+                <span class="day-status-txt" style="color:${h23 ? 'var(--ok)' : 'var(--indigo)'}">
+                  ${h23 ? `✓ ${h23.score}/80 (${h23.ydsScore} Puan)` : '▶ 180 dk Maratona Başla'}
+                </span>
+              </div>
+            </article>
+          </div>
+        `;
+      } catch (err) {
+        majorHtml = `<div class="panel-card"><strong>Yükleme Hatası:</strong> ${esc(err.message)}</div>`;
+      }
+    }
+
+    root.innerHTML = `
+      <div class="phase-tabs" id="examHubTabs" style="margin-bottom:14px;">
+        <button class="tab-pill ${examHubTab === 'mini' ? 'active' : ''}" data-etab="mini">Mini-YDS (12 × 12 Soru)</button>
+        <button class="tab-pill ${examHubTab === 'major' ? 'active' : ''}" data-etab="major">Büyük Denemeler (40 &amp; 80 Soru)</button>
       </div>
+
+      ${examHubTab === 'mini' ? `
+        <div class="panel-card">
+          <span class="eyebrow">GERÇEK ÖSYM YDS SİMÜLASYONU</span>
+          <h2 class="section-title">Mini-YDS · Her Soru Türünden 1 Soru (12 Soru)</h2>
+          <p class="muted" style="font-size:0.86rem;margin-top:4px;">Her Mini-YDS denemesi, ÖSYM YDS'deki 12 resmi soru türünün her birinden 1 soru içerir. 60 YDS'den 85+ YDS'ye kademeli zorlaşır.</p>
+
+          <div class="quiz-config-grid" style="margin-top:14px;">
+            <label class="field-label">Çözüm Modu
+              <select id="miniModeSelect" class="select-input">
+                <option value="study">Anında Çözümlü Çalışma Modu (Önerilen)</option>
+                <option value="exam">Gerçek Sınav Modu (18 dk Sayaç · Sonuç En Sonda)</option>
+              </select>
+            </label>
+          </div>
+
+          <h3 class="vocab-block-title" style="margin-top:16px;">12 Soru Türü Performans Analizin</h3>
+          <div class="type-bars">${typeBarsHtml}</div>
+        </div>
+
+        <h3 class="section-title" style="margin-bottom:4px;">Mini-YDS Deneme Setleri (${sets.length})</h3>
+        <p class="section-sub">Her 5 günde bir 1 Mini-YDS çözerek kamp boyunca puan artışını ölç.</p>
+        <div class="mini-sets-grid">
+          ${sets.map(s => {
+            const hist = state.miniHistory[s.id];
+            return `
+              <article class="mini-set-card" data-mid="${esc(s.id)}" role="button" tabindex="0">
+                <div class="day-card-top">
+                  <span class="badge badge-indigo">Deneme ${s.setNum}</span>
+                  <span class="badge badge-neutral">${esc(s.band)}</span>
+                </div>
+                <strong style="font-size:0.94rem;">${esc(s.title)}</strong>
+                <span class="muted" style="font-size:0.78rem;">Önerilen: Gün ${s.recommendedDay} sonrası · 12 Soru</span>
+                <div class="day-dots">
+                  <span class="day-status-txt" style="color:${hist ? 'var(--ok)' : 'var(--indigo)'}">
+                    ${hist ? `✓ Son Skor: ${hist.score}/12 (%${Math.round((hist.score / 12) * 100)})` : '▶ Çözmeye Başla'}
+                  </span>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      ` : majorHtml}
     `;
 
-    root.querySelectorAll('.mini-set-card').forEach(card => {
-      const launch = () => {
-        const setObj = sets.find(x => x.id === card.dataset.mid);
-        const mode = document.getElementById('miniModeSelect').value;
-        if (setObj) startMiniYds(setObj, mode);
-      };
-      card.addEventListener('click', launch);
-      card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(); } });
+    root.querySelectorAll('#examHubTabs .tab-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        examHubTab = btn.dataset.etab;
+        renderMiniYdsHub();
+      });
     });
+
+    if (examHubTab === 'mini') {
+      root.querySelectorAll('.mini-set-card').forEach(card => {
+        const launch = () => {
+          const setObj = sets.find(x => x.id === card.dataset.mid);
+          const mode = document.getElementById('miniModeSelect').value;
+          if (setObj) startMiniYds(setObj, mode, false, 18);
+        };
+        card.addEventListener('click', launch);
+        card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(); } });
+      });
+    } else {
+      const majors = extraBundles['major_exams'] || [];
+      root.querySelectorAll('.major-card').forEach(card => {
+        const launch = () => {
+          const ex = majors.find(x => x.id === card.dataset.exid);
+          const mode = document.getElementById('majorModeSelect').value;
+          if (ex) startMiniYds(ex, mode, true, ex.durationMin || 90);
+        };
+        card.addEventListener('click', launch);
+        card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(); } });
+      });
+      root.querySelectorAll('.marathon-card').forEach(card => {
+        const launch = () => {
+          const pair = card.dataset.pair;
+          const eA = pair === '12' ? majors[0] : majors[1];
+          const eB = pair === '12' ? majors[1] : majors[2];
+          if (!eA || !eB) return;
+          const combined = {
+            id: `marathon_${pair}`,
+            title: pair === '12' ? 'Tam YDS Maraton I (80 Soru)' : 'Tam YDS Maraton II (80 Soru)',
+            band: pair === '12' ? '65–78 YDS' : '72–85+ YDS',
+            questions: [...eA.questions, ...eB.questions].map((q, i) => ({ ...q, num: i + 1 }))
+          };
+          const mode = document.getElementById('majorModeSelect').value;
+          startMiniYds(combined, mode, true, 180);
+        };
+        card.addEventListener('click', launch);
+        card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(); } });
+      });
+    }
   }
 
-  function startMiniYds(setObj, mode) {
+  function startMiniYds(setObj, mode, isMajor = false, durationMin = 18) {
     stopMiniTimer();
     miniSession = {
       set: setObj,
       mode, // 'study' | 'exam'
+      isMajor,
+      durationMin,
       index: 0,
       answers: {}, // qIndex -> chosenLetter
-      secondsLeft: 18 * 60
+      secondsLeft: durationMin * 60,
+      startedAt: Date.now()
     };
     if (mode === 'exam') {
       miniTimerInterval = setInterval(() => {
@@ -1377,6 +1830,14 @@
     const isStudyRevealed = ms.mode === 'study' && Boolean(chosen);
     const pct = Math.round(((ms.index) / qs.length) * 100);
 
+    const numStripHtml = qs.length > 12 ? `
+      <div class="q-num-strip">
+        ${qs.map((_, idx) => `
+          <button type="button" class="q-num-dot ${idx === ms.index ? 'current' : ms.answers[idx] ? 'answered' : ''}" data-qjump="${idx}">${idx + 1}</button>
+        `).join('')}
+      </div>
+    ` : '';
+
     root.innerHTML = `
       <div class="quiz-question-card">
         <div class="quiz-progress-head">
@@ -1387,9 +1848,11 @@
           </div>
         </div>
 
-        <div class="progress-bar-track" style="height:6px;margin-bottom:16px;">
+        <div class="progress-bar-track" style="height:6px;margin-bottom:12px;">
           <div class="progress-bar-fill" style="width:${pct}%"></div>
         </div>
+
+        ${numStripHtml}
 
         ${q.context ? `<div class="q-context">${esc(q.context)}</div>` : ''}
         <p class="q-stem">${esc(q.stem)}</p>
@@ -1421,12 +1884,22 @@
 
         <div class="btn-row" style="justify-content:space-between;margin-top:16px;">
           <button class="btn btn-outline btn-sm" id="btnMiniPrev" ${ms.index === 0 ? 'disabled' : ''}>← Önceki</button>
-          <button class="btn btn-primary btn-sm" id="btnMiniNext">
-            ${ms.index + 1 < qs.length ? 'Sonraki Soru →' : 'Denemeyi Bitir & Karneyi Gör →'}
-          </button>
+          <div class="btn-row" style="gap:6px;">
+            ${ms.isMajor && ms.index + 1 < qs.length ? '<button class="btn btn-outline btn-sm" id="btnMiniFinishEarly">Sınavı Bitir</button>' : ''}
+            <button class="btn btn-primary btn-sm" id="btnMiniNext">
+              ${ms.index + 1 < qs.length ? 'Sonraki Soru →' : 'Denemeyi Bitir & Karneyi Gör →'}
+            </button>
+          </div>
         </div>
       </div>
     `;
+
+    root.querySelectorAll('.q-num-dot').forEach(btn => {
+      btn.addEventListener('click', () => {
+        ms.index = Number(btn.dataset.qjump);
+        renderMiniQuestion();
+      });
+    });
 
     root.querySelectorAll('.opt-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1439,6 +1912,13 @@
     document.getElementById('btnMiniPrev').addEventListener('click', () => {
       if (ms.index > 0) { ms.index--; renderMiniQuestion(); }
     });
+
+    const earlyBtn = document.getElementById('btnMiniFinishEarly');
+    if (earlyBtn) {
+      earlyBtn.addEventListener('click', () => {
+        if (confirm('Sınavı şimdi bitirip karneyi görmek istiyor musun?')) finishMiniYds();
+      });
+    }
 
     document.getElementById('btnMiniNext').addEventListener('click', () => {
       if (ms.index + 1 < qs.length) {
@@ -1455,6 +1935,10 @@
     const ms = miniSession;
     const qs = ms.set.questions;
     let score = 0;
+    let wrongAdded = 0;
+    const byType = {};
+
+    recordStudyToday();
 
     qs.forEach((q, idx) => {
       const ok = ms.answers[idx] === q.answer;
@@ -1462,32 +1946,67 @@
       if (!state.miniTypeStats[q.type]) state.miniTypeStats[q.type] = { correct: 0, total: 0 };
       state.miniTypeStats[q.type].total++;
       if (ok) state.miniTypeStats[q.type].correct++;
+
+      if (!byType[q.type]) byType[q.type] = { correct: 0, total: 0 };
+      byType[q.type].total++;
+      if (ok) byType[q.type].correct++;
+
+      const qid = q.id || `${ms.set.id}_q${idx + 1}`;
+      if (ok) {
+        clearMistake(qid);
+      } else if (ms.answers[idx]) {
+        addMistake({
+          id: qid,
+          source: ms.set.title,
+          type: q.type,
+          context: q.context || '',
+          stem: q.stem,
+          options: q.options,
+          answer: q.answer,
+          explanation: q.explanation
+        });
+        wrongAdded++;
+      }
     });
 
-    state.miniHistory[ms.set.id] = {
-      score,
-      total: qs.length,
-      date: Date.now()
-    };
+    const elapsedSec = Math.max(1, Math.round((Date.now() - (ms.startedAt || Date.now())) / 1000));
+    const ydsScore = +(score * (100 / qs.length)).toFixed(2);
+    const ydsLabel = Math.round(ydsScore * 10) / 10;
+
+    if (ms.isMajor) {
+      state.majorHistory[ms.set.id] = { score, total: qs.length, ydsScore: ydsLabel, date: Date.now(), elapsedSec };
+    } else {
+      state.miniHistory[ms.set.id] = { score, total: qs.length, date: Date.now() };
+    }
     saveState();
 
     const pct = Math.round((score / qs.length) * 100);
-    const estYds = Math.round((score / qs.length) * 100);
+    const secBarsHtml = Object.entries(byType).map(([t, st]) => {
+      const sp = Math.round((st.correct / st.total) * 100);
+      return `
+        <div class="type-bar-item">
+          <div class="type-bar-top"><span>${esc(t)}</span><span>${st.correct}/${st.total} (%${sp})</span></div>
+          <div class="type-bar-track"><div class="type-bar-fill" style="width:${sp}%;background:${sp >= 75 ? 'var(--ok)' : sp >= 50 ? 'var(--amber)' : 'var(--danger)'}"></div></div>
+        </div>
+      `;
+    }).join('');
 
     const root = document.getElementById('miniYdsRoot');
     root.innerHTML = `
       <div class="panel-card" style="text-align:center;">
-        <span class="eyebrow">MİNİ-YDS DENEME KARNESİ</span>
-        <h2 style="font-size:2rem;margin:6px 0;">${score} / ${qs.length} <span style="font-size:1.1rem;color:var(--text-muted);">(%${pct})</span></h2>
-        <p class="muted">${esc(ms.set.title)} (${esc(ms.set.band)}) · Bu deneme performansın yaklaşık <strong>${estYds} YDS</strong> bandına karşılık geliyor.</p>
+        <span class="eyebrow">${ms.isMajor ? 'BÜYÜK YDS DENEME KARNESİ' : 'MİNİ-YDS DENEME KARNESİ'}</span>
+        <h2 style="font-size:2rem;margin:6px 0;">${score} / ${qs.length} <span style="font-size:1.1rem;color:var(--text-muted);">(${ydsLabel} YDS Puanı)</span></h2>
+        <p class="muted">${esc(ms.set.title)} (${esc(ms.set.band)}) · Süre: ${formatMMSS(elapsedSec)} · Başarı: %${pct} ${wrongAdded > 0 ? `· 📕 ${wrongAdded} yanlış Hata Defterine eklendi.` : '· Süper!'}</p>
         <div class="btn-row" style="justify-content:center;margin-top:14px;">
-          <button class="btn btn-indigo" id="btnMiniHubReturn">Tüm Mini-YDS Denemelerine Dön</button>
-          <button class="btn btn-outline" id="btnMiniRetry">Aynı Denemeyi Tekrar Çöz</button>
+          <button class="btn btn-indigo" id="btnMiniHubReturn">Deneme Listesine Dön</button>
+          ${wrongAdded > 0 ? '<button class="btn btn-warn" id="btnGoMistakesFromExam">📕 Yanlışları Tekrarla</button>' : ''}
+          <button class="btn btn-outline" id="btnMiniRetry">Tekrar Çöz</button>
         </div>
+        <div class="type-bars" style="margin-top:16px;text-align:left;">${secBarsHtml}</div>
       </div>
 
       <div class="panel-card">
-        <h3 class="section-title" style="font-size:1rem;margin-bottom:12px;">12 Soru Türü Detaylı Çözüm İncelemesi</h3>
+        <h3 class="section-title" style="font-size:1rem;margin-bottom:12px;">Detaylı Çözüm İncelemesi (${qs.length} Soru)</h3>
         ${qs.map((q, idx) => {
           const chosen = ms.answers[idx] || 'Boş';
           const ok = chosen === q.answer;
@@ -1506,7 +2025,436 @@
     `;
 
     document.getElementById('btnMiniHubReturn').addEventListener('click', () => renderMiniYdsHub());
-    document.getElementById('btnMiniRetry').addEventListener('click', () => startMiniYds(ms.set, ms.mode));
+    document.getElementById('btnMiniRetry').addEventListener('click', () => startMiniYds(ms.set, ms.mode, ms.isMajor, ms.durationMin));
+    const goM = document.getElementById('btnGoMistakesFromExam');
+    if (goM) goM.addEventListener('click', () => openMistakesView());
+  }
+
+  /* =========================================================================
+     TOP MODULE 2: GOLDEN TRIO (180 DRILLS + CONJ/PREP/PV GUIDES + 12 TACTICS)
+     ========================================================================= */
+  async function openGoldenView(defaultTab = 'drill') {
+    showView('viewGolden');
+    drillSession = null;
+    goldenTab = defaultTab;
+    renderGoldenHub();
+  }
+
+  async function renderGoldenHub() {
+    const root = document.getElementById('goldenRoot');
+    root.innerHTML = `<div class="loader-box">Altın 3'lü rehberi ve 180 matkap sorusu çözülüyor...</div>`;
+    let guides, drills;
+    try {
+      [guides, drills] = await Promise.all([loadExtraBundle('guides'), loadExtraBundle('drills')]);
+    } catch (err) {
+      root.innerHTML = `<div class="panel-card"><strong>Hata:</strong> ${esc(err.message)}</div>`;
+      return;
+    }
+
+    const tabsHtml = `
+      <div class="phase-tabs" id="goldenTabs" style="margin-bottom:14px;">
+        <button class="tab-pill ${goldenTab === 'drill' ? 'active' : ''}" data-gtab="drill">⚡ Matkap Testi (${drills.length})</button>
+        <button class="tab-pill ${goldenTab === 'ref' ? 'active' : ''}" data-gtab="ref">📘 Bağlaç · Edat · Phrasal</button>
+        <button class="tab-pill ${goldenTab === 'tactics' ? 'active' : ''}" data-gtab="tactics">🎯 12 Soru Taktiği</button>
+      </div>
+    `;
+
+    if (goldenTab === 'drill') {
+      const ds = state.drillStats || { correct: 0, total: 0 };
+      const acc = ds.total > 0 ? Math.round((ds.correct / ds.total) * 100) : 0;
+      root.innerHTML = `
+        ${tabsHtml}
+        <div class="panel-card">
+          <span class="eyebrow">YDS İLK 26 SORUDAN +10 PUAN</span>
+          <h2 class="section-title">Bağlaç · Edat/Gramer · Phrasal Verb Hız Matkabı</h2>
+          <p class="muted" style="font-size:0.86rem;margin-top:4px;">5 dakikada 10–15 soru çöz; yanlış yaptıkların otomatik 📕 Yanlışlarım defterine düşer. ${ds.total > 0 ? `Şu ana kadar: <strong>${ds.correct}/${ds.total} (%${acc})</strong>.` : ''}</p>
+          <div class="quiz-config-grid">
+            <label class="field-label">Kategori
+              <select id="dCatSelect" class="select-input">
+                <option value="all">Karma (Bağlaç + Edat/Gramer + Phrasal Verb)</option>
+                <option value="Bağlaç">Sadece Bağlaçlar (60 Soru)</option>
+                <option value="Edat & Gramer">Sadece Edat &amp; Gramer (60 Soru)</option>
+                <option value="Phrasal Verb">Sadece Phrasal Verbs (60 Soru)</option>
+              </select>
+            </label>
+            <label class="field-label">Zorluk Bandı
+              <select id="dBandSelect" class="select-input">
+                <option value="all">Tüm Seviyeler (60 → 85+)</option>
+                <option value="60–70 YDS">60–70 YDS (Temel)</option>
+                <option value="70–78 YDS">70–78 YDS (Orta-İleri)</option>
+                <option value="78–85+ YDS">78–85+ YDS (İleri)</option>
+              </select>
+            </label>
+            <label class="field-label">Soru Sayısı
+              <select id="dCountSelect" class="select-input">
+                <option value="10" selected>10 Soru (5 dk)</option>
+                <option value="15">15 Soru</option>
+                <option value="20">20 Soru</option>
+              </select>
+            </label>
+          </div>
+          <button class="btn btn-primary" id="btnStartDrill">▶ Hız Matkabını Başlat</button>
+        </div>
+      `;
+      document.getElementById('btnStartDrill').addEventListener('click', () => {
+        const cat = document.getElementById('dCatSelect').value;
+        const band = document.getElementById('dBandSelect').value;
+        const count = Number(document.getElementById('dCountSelect').value);
+        let pool = drills.filter(q => (cat === 'all' || q.category === cat) && (band === 'all' || q.band === band));
+        if (!pool.length) { showToast('Bu filtrede soru bulunamadı.'); return; }
+        drillSession = { questions: shuffle(pool).slice(0, Math.min(count, pool.length)), index: 0, results: [], answered: false };
+        renderDrillQuestion();
+      });
+    } else if (goldenTab === 'ref') {
+      root.innerHTML = `
+        ${tabsHtml}
+        <div class="panel-card" style="padding:14px;">
+          <div class="phase-tabs" id="goldenRefPills" style="margin-bottom:10px;padding-bottom:2px;">
+            <button class="tab-pill ${goldenRefSub === 'conj' ? 'active' : ''}" data-rsub="conj">Bağlaç Tablosu (${guides.conjunctions.length})</button>
+            <button class="tab-pill ${goldenRefSub === 'prep' ? 'active' : ''}" data-rsub="prep">Edat Kalıpları (${guides.prepositions.length})</button>
+            <button class="tab-pill ${goldenRefSub === 'pv' ? 'active' : ''}" data-rsub="pv">Phrasal Verbs (${guides.phrasalVerbs.length})</button>
+          </div>
+          <input type="search" id="refSearchInput" class="text-input" placeholder="Kelime, bağlaç veya Türkçe anlam ara (örn. despite, vulnerable, ward off)..." />
+        </div>
+        <div id="refListRoot"></div>
+      `;
+      const renderRefList = (query = '') => {
+        const q = query.trim().toLowerCase();
+        const box = document.getElementById('refListRoot');
+        if (goldenRefSub === 'conj') {
+          const items = guides.conjunctions.filter(g => !q || JSON.stringify(g).toLowerCase().includes(q));
+          box.innerHTML = items.map(g => `
+            <div class="guide-card">
+              <strong style="font-size:1rem;">${esc(g.group)}</strong>
+              <p class="muted small" style="margin:4px 0 8px;">${esc(g.rule)}</p>
+              <div class="guide-cols">
+                <div class="guide-col-box">
+                  <h4>+ Cümle (Özne + Fiil)</h4>
+                  <ul>${(g.clauseItems || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+                </div>
+                <div class="guide-col-box">
+                  <h4>+ İsim / V-ing Öbeği</h4>
+                  <ul>${(g.nounItems || []).length ? g.nounItems.map(x => `<li>${esc(x)}</li>`).join('') : '<li class="muted">Bu grupta genellikle tam cümle kullanılır.</li>'}</ul>
+                </div>
+              </div>
+              <div class="guide-tip">⚠️ <strong>Sınav Tuzağı:</strong> ${esc(g.tip)}</div>
+            </div>
+          `).join('') || '<div class="panel-card muted">Sonuç bulunamadı.</div>';
+        } else if (goldenRefSub === 'prep') {
+          const items = guides.prepositions.filter(p => !q || `${p.phrase} ${p.tr} ${p.example}`.toLowerCase().includes(q));
+          box.innerHTML = `<div class="ref-list">${items.map(p => `
+            <div class="ref-item">
+              <strong>${esc(p.phrase)}</strong>
+              <span class="ref-tr">${esc(p.tr)}</span>
+              <span class="ref-ex">"${esc(p.example)}"</span>
+            </div>
+          `).join('')}</div>`;
+        } else {
+          const items = guides.phrasalVerbs.filter(p => !q || `${p.pv} ${p.tr} ${p.syn} ${p.example}`.toLowerCase().includes(q));
+          box.innerHTML = `<div class="ref-list">${items.map(p => `
+            <div class="ref-item">
+              <strong>${esc(p.pv)}</strong> <small class="muted">(${esc(p.syn)})</small>
+              <span class="ref-tr">${esc(p.tr)}</span>
+              <span class="ref-ex">"${esc(p.example)}"</span>
+            </div>
+          `).join('')}</div>`;
+        }
+      };
+      renderRefList();
+      document.getElementById('refSearchInput').addEventListener('input', e => renderRefList(e.target.value));
+      root.querySelectorAll('#goldenRefPills .tab-pill').forEach(b => {
+        b.addEventListener('click', () => { goldenRefSub = b.dataset.rsub; renderGoldenHub(); });
+      });
+    } else {
+      root.innerHTML = `
+        ${tabsHtml}
+        <div class="panel-card">
+          <span class="eyebrow">ÖSYM YDS 70+ ÇÖZÜM ALGORİTMALARI</span>
+          <h2 class="section-title">12 Resmi Soru Türü İçin Altın Taktikler</h2>
+          <p class="muted small">Sınavdan önce her soru türünün 30 saniyelik eleme tekniğini ve en sık düşülen ÖSYM tuzağını oku.</p>
+        </div>
+        ${guides.tactics.map((t, idx) => `
+          <div class="guide-card">
+            <div class="day-card-top" style="margin-bottom:6px;">
+              <strong style="font-size:0.98rem;">${idx + 1}. ${esc(t.type)}</strong>
+              <span class="badge badge-indigo">${esc(t.weight)}</span>
+            </div>
+            <ol style="margin:6px 0 8px;padding-left:20px;font-size:0.86rem;line-height:1.6;">
+              ${(t.steps || []).map(st => `<li>${esc(st)}</li>`).join('')}
+            </ol>
+            <div class="guide-tip">⚠️ <strong>En Büyük ÖSYM Tuzağı:</strong> ${esc(t.trap)}</div>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    root.querySelectorAll('#goldenTabs .tab-pill').forEach(b => {
+      b.addEventListener('click', () => { goldenTab = b.dataset.gtab; renderGoldenHub(); });
+    });
+  }
+
+  function renderDrillQuestion() {
+    const root = document.getElementById('goldenRoot');
+    const ds = drillSession;
+    if (!ds || ds.index >= ds.questions.length) {
+      const okCount = ds.results.filter(r => r.ok).length;
+      const tot = ds.results.length;
+      const pct = tot ? Math.round((okCount / tot) * 100) : 0;
+      const wrongCount = tot - okCount;
+      root.innerHTML = `
+        <div class="panel-card" style="text-align:center;">
+          <span class="eyebrow">ALTIN 3'LÜ MATKAP KARNESİ</span>
+          <h2 style="font-size:2rem;margin:6px 0;">${okCount} / ${tot} <span style="font-size:1.1rem;color:var(--text-muted);">(%${pct})</span></h2>
+          <p class="muted">${wrongCount > 0 ? `📕 ${wrongCount} yanlış soru Hata Defterine eklendi.` : 'Kusursuz! Tüm soruları doğru yaptın 🎉'}</p>
+          <div class="btn-row" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-primary" id="btnDrillAgain">Yeni Matkap Başlat</button>
+            ${wrongCount > 0 ? '<button class="btn btn-warn" id="btnDrillMistakes">📕 Yanlışları Tekrarla</button>' : ''}
+          </div>
+        </div>
+      `;
+      document.getElementById('btnDrillAgain').addEventListener('click', () => renderGoldenHub());
+      const bm = document.getElementById('btnDrillMistakes');
+      if (bm) bm.addEventListener('click', () => openMistakesView());
+      return;
+    }
+
+    const q = ds.questions[ds.index];
+    const pct = Math.round((ds.index / ds.questions.length) * 100);
+    root.innerHTML = `
+      <div class="quiz-question-card">
+        <div class="quiz-progress-head">
+          <span>Soru ${ds.index + 1} / ${ds.questions.length}</span>
+          <div class="btn-row" style="gap:5px;">
+            <span class="badge badge-primary">${esc(q.category)}</span>
+            <span class="badge badge-neutral">${esc(q.band)}</span>
+          </div>
+        </div>
+        <div class="progress-bar-track" style="height:6px;margin-bottom:16px;">
+          <div class="progress-bar-fill" style="width:${pct}%"></div>
+        </div>
+        <p class="q-stem">${esc(q.stem)}</p>
+        <div class="options-list">
+          ${['A', 'B', 'C', 'D', 'E'].map(L => `
+            <button class="opt-btn" data-opt="${L}">
+              <span class="opt-letter">${L}</span>
+              <span>${esc(q.options[L])}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div id="drillFbArea"></div>
+      </div>
+    `;
+
+    root.querySelectorAll('.opt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (ds.answered) return;
+        ds.answered = true;
+        const chosen = btn.dataset.opt;
+        const ok = chosen === q.answer;
+        recordStudyToday();
+        state.drillStats.total = (state.drillStats.total || 0) + 1;
+        if (ok) {
+          state.drillStats.correct = (state.drillStats.correct || 0) + 1;
+          clearMistake(q.id);
+        } else {
+          addMistake({
+            id: q.id,
+            source: `Altın 3'lü (${q.band})`,
+            type: `${q.category} · ${q.topic}`,
+            context: '',
+            stem: q.stem,
+            options: q.options,
+            answer: q.answer,
+            explanation: q.explanation
+          });
+        }
+        const mapType = q.category === 'Phrasal Verb' ? 'Kelime Bilgisi' : 'Bağlaç & Edat';
+        if (!state.miniTypeStats[mapType]) state.miniTypeStats[mapType] = { correct: 0, total: 0 };
+        state.miniTypeStats[mapType].total++;
+        if (ok) state.miniTypeStats[mapType].correct++;
+        saveState();
+        ds.results.push({ q, chosen, ok });
+
+        root.querySelectorAll('.opt-btn').forEach(b => {
+          b.disabled = true;
+          if (b.dataset.opt === q.answer) b.classList.add('correct');
+          else if (b.dataset.opt === chosen && !ok) b.classList.add('wrong');
+        });
+        document.getElementById('drillFbArea').innerHTML = `
+          <div class="feedback-box ${ok ? 'ok' : 'bad'}">
+            <strong>${ok ? '✓ Doğru!' : `✕ Yanlış — Doğru Cevap: ${q.answer}`}</strong> (${esc(q.topic)})<br/>
+            ${esc(q.explanation)}
+          </div>
+          <div class="btn-row" style="margin-top:12px;justify-content:flex-end;">
+            <button class="btn btn-primary" id="btnNextDrill">${ds.index + 1 < ds.questions.length ? 'Sonraki Soru →' : 'Sonucu Gör →'}</button>
+          </div>
+        `;
+        document.getElementById('btnNextDrill').addEventListener('click', () => {
+          ds.index++;
+          ds.answered = false;
+          renderDrillQuestion();
+        });
+      });
+    });
+  }
+
+  /* =========================================================================
+     TOP MODULE 4: MISTAKE NOTEBOOK ("YANLIŞLARIM / HATA DEFTERİ")
+     ========================================================================= */
+  function openMistakesView() {
+    showView('viewMistakes');
+    mistakeSession = null;
+    renderMistakesHub();
+  }
+
+  function renderMistakesHub() {
+    const root = document.getElementById('mistakesRoot');
+    const list = Object.values(state.mistakeBank || {}).sort((a, b) => (b.wrongCount - a.wrongCount) || (b.lastMissed - a.lastMissed));
+
+    if (!list.length) {
+      root.innerHTML = `
+        <div class="panel-card" style="text-align:center;padding:30px 18px;">
+          <div style="font-size:2.2rem;margin-bottom:8px;">🎉</div>
+          <h2 class="section-title">Hata Defterin Tertemiz!</h2>
+          <p class="muted" style="margin:6px auto 16px;max-width:440px;">Parça okuma sorularında, Altın 3'lü Matkapta, Mini-YDS veya Büyük Denemelerde yanlış yaptığın her soru otomatik olarak burada birikir ve tekrar çözmeni bekler.</p>
+          <p class="muted small">Bugüne kadar düzeltilen toplam hata: <strong>${state.clearedMistakes || 0}</strong></p>
+          <div class="btn-row" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-primary btn-sm" id="btnMGoDrill">⚡ Altın 3'lü Matkap Çöz</button>
+            <button class="btn btn-indigo btn-sm" id="btnMGoExam">🎯 Mini-YDS Çöz</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btnMGoDrill').addEventListener('click', () => openGoldenView('drill'));
+      document.getElementById('btnMGoExam').addEventListener('click', () => openMiniYdsView('mini'));
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="panel-card">
+        <span class="eyebrow">AKILLI HATA TEKRAR SİSTEMİ</span>
+        <h2 class="section-title">${list.length} Yanlış Soru Tekrar Bekliyor</h2>
+        <p class="muted small" style="margin-top:4px;">Bir soruyu bu testte doğru çözdüğünde defterden otomatik silinir; tekrar yanlış yaparsan en üstte kalır. (Düzeltilen toplam hata: <strong>${state.clearedMistakes || 0}</strong>)</p>
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-primary" id="btnStartMistakeQuiz">▶ Yanlışlarımı Tekrar Çöz (${Math.min(15, list.length)} Soru)</button>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h3 class="section-title" style="font-size:1rem;margin-bottom:10px;">Bekleyen Yanlış Sorular</h3>
+        ${list.map(m => `
+          <div class="feedback-box" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <span class="badge badge-danger">${esc(m.type)} · ${m.wrongCount}× yanlış</span>
+              <span class="muted" style="font-size:0.75rem;">${esc(m.source)}</span>
+            </div>
+            <p style="margin:4px 0;font-family:var(--font-serif);">${esc(m.stem)}</p>
+            <div class="btn-row" style="justify-content:space-between;margin-top:8px;">
+              <small class="muted">Doğru: <strong>${esc(m.answer)}</strong> · ${esc((m.options || {})[m.answer] || '')}</small>
+              <button class="btn btn-outline btn-sm btn-clear-m" data-mid="${esc(m.id)}">✓ Öğrendim, Kaldır</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    document.getElementById('btnStartMistakeQuiz').addEventListener('click', () => {
+      mistakeSession = { questions: list.slice(0, 15), index: 0, cleared: 0, stillWrong: 0, answered: false };
+      renderMistakeQuestion();
+    });
+
+    root.querySelectorAll('.btn-clear-m').forEach(btn => {
+      btn.addEventListener('click', () => {
+        clearMistake(btn.dataset.mid);
+        saveState();
+        showToast('Soru hata defterinden kaldırıldı ✓');
+        renderMistakesHub();
+      });
+    });
+  }
+
+  function renderMistakeQuestion() {
+    const root = document.getElementById('mistakesRoot');
+    const ms = mistakeSession;
+    if (!ms || ms.index >= ms.questions.length) {
+      root.innerHTML = `
+        <div class="panel-card" style="text-align:center;">
+          <span class="eyebrow">HATA TEKRARI SONUCU</span>
+          <h2 style="font-size:1.8rem;margin:6px 0;">${ms.cleared} Hata Düzeltildi ✓</h2>
+          <p class="muted">${ms.stillWrong === 0 ? 'Harika! Bu turdaki tüm yanlışlarını tamamen düzelttin 🎉' : `${ms.stillWrong} soru hâlâ defterde bekliyor — yarın tekrar çözerek pekiştir.`}</p>
+          <div class="btn-row" style="justify-content:center;margin-top:14px;">
+            <button class="btn btn-primary" id="btnMistakeHubBack">Hata Defterine Dön</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btnMistakeHubBack').addEventListener('click', () => renderMistakesHub());
+      return;
+    }
+
+    const q = ms.questions[ms.index];
+    const pct = Math.round((ms.index / ms.questions.length) * 100);
+    root.innerHTML = `
+      <div class="quiz-question-card">
+        <div class="quiz-progress-head">
+          <span>Tekrar ${ms.index + 1} / ${ms.questions.length}</span>
+          <div class="btn-row" style="gap:5px;">
+            <span class="badge badge-danger">${esc(q.type)}</span>
+            <span class="badge badge-neutral">${esc(q.source)}</span>
+          </div>
+        </div>
+        <div class="progress-bar-track" style="height:6px;margin-bottom:14px;">
+          <div class="progress-bar-fill" style="width:${pct}%"></div>
+        </div>
+        ${q.context ? `<div class="q-context">${esc(q.context)}</div>` : ''}
+        <p class="q-stem">${esc(q.stem)}</p>
+        <div class="options-list">
+          ${['A', 'B', 'C', 'D', 'E'].map(L => `
+            <button class="opt-btn" data-opt="${L}">
+              <span class="opt-letter">${L}</span>
+              <span>${esc((q.options || {})[L] || '')}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div id="mistakeFbArea"></div>
+      </div>
+    `;
+
+    root.querySelectorAll('.opt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (ms.answered) return;
+        ms.answered = true;
+        const chosen = btn.dataset.opt;
+        const ok = chosen === q.answer;
+        recordStudyToday();
+        if (ok) {
+          clearMistake(q.id);
+          ms.cleared++;
+        } else {
+          addMistake(q);
+          ms.stillWrong++;
+        }
+        saveState();
+
+        root.querySelectorAll('.opt-btn').forEach(b => {
+          b.disabled = true;
+          if (b.dataset.opt === q.answer) b.classList.add('correct');
+          else if (b.dataset.opt === chosen && !ok) b.classList.add('wrong');
+        });
+        document.getElementById('mistakeFbArea').innerHTML = `
+          <div class="feedback-box ${ok ? 'ok' : 'bad'}">
+            <strong>${ok ? '✓ Düzeltildi! Hata defterinden silindi.' : `✕ Hâlâ Yanlış — Doğru Cevap: ${q.answer}`}</strong><br/>
+            ${esc(q.explanation)}
+          </div>
+          <div class="btn-row" style="margin-top:12px;justify-content:flex-end;">
+            <button class="btn btn-primary" id="btnNextMistake">${ms.index + 1 < ms.questions.length ? 'Sonraki →' : 'Özeti Gör →'}</button>
+          </div>
+        `;
+        document.getElementById('btnNextMistake').addEventListener('click', () => {
+          ms.index++;
+          ms.answered = false;
+          renderMistakeQuestion();
+        });
+      });
+    });
   }
 
   /* =========================================================================
@@ -1944,10 +2892,25 @@
     vCard.addEventListener('click', openVocabCard);
     vCard.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openVocabCard(); } });
 
-    const openMiniCard = () => openMiniYdsView();
+    const openMiniCard = () => openMiniYdsView('mini');
     const mCard = document.getElementById('cardOpenMiniYds');
     mCard.addEventListener('click', openMiniCard);
     mCard.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMiniCard(); } });
+
+    const openGoldenCard = () => openGoldenView('drill');
+    const gCard = document.getElementById('cardOpenGolden');
+    gCard.addEventListener('click', openGoldenCard);
+    gCard.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openGoldenCard(); } });
+
+    const openMistakesCard = () => openMistakesView();
+    const kCard = document.getElementById('cardOpenMistakes');
+    kCard.addEventListener('click', openMistakesCard);
+    kCard.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMistakesCard(); } });
+
+    const coachTipEl = document.getElementById('homeCoachTip');
+    if (coachTipEl) {
+      coachTipEl.addEventListener('click', () => { if (typeof coachAction === 'function') coachAction(); });
+    }
 
     // Phase filter tabs
     document.querySelectorAll('#phaseTabs .tab-pill').forEach(tab => {
@@ -1963,6 +2926,8 @@
     document.getElementById('btnDayBack').addEventListener('click', () => { showView('viewHome'); renderDaysGrid(); });
     document.getElementById('btnVocabBack').addEventListener('click', () => { showView('viewHome'); renderDaysGrid(); });
     document.getElementById('btnMiniBack').addEventListener('click', () => { showView('viewHome'); renderDaysGrid(); });
+    document.getElementById('btnGoldenBack').addEventListener('click', () => { showView('viewHome'); renderDaysGrid(); });
+    document.getElementById('btnMistakesBack').addEventListener('click', () => { showView('viewHome'); renderDaysGrid(); });
     document.getElementById('btnPrevDay').addEventListener('click', () => { if (currentDayNum > 1) openDay(currentDayNum - 1); });
     document.getElementById('btnNextDay').addEventListener('click', () => { if (currentDayNum < 60) openDay(currentDayNum + 1); });
 
@@ -2165,6 +3130,8 @@
     window.YDS_MINI_SETS = miniSets;
     window.YDS_CHUNKS = {};
     Object.keys(chunkPromises).forEach(k => delete chunkPromises[k]);
+    Object.keys(extraBundlePromises).forEach(k => delete extraBundlePromises[k]);
+    Object.keys(extraBundles).forEach(k => delete extraBundles[k]);
 
     if (!sessionPassphrase) sessionPassphrase = passphrase;
     if (remember) {
@@ -2197,6 +3164,8 @@
     window.YDS_MINI_SETS = [];
     window.YDS_CHUNKS = {};
     Object.keys(chunkPromises).forEach(k => delete chunkPromises[k]);
+    Object.keys(extraBundlePromises).forEach(k => delete extraBundlePromises[k]);
+    Object.keys(extraBundles).forEach(k => delete extraBundles[k]);
     document.body.classList.add('vault-locked');
     const gate = document.getElementById('gateScreen');
     if (gate) gate.setAttribute('aria-hidden', 'false');

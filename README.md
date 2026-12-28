@@ -19,8 +19,17 @@
 - **Akıllı Kelime Tekrarı Testi (Üst Modül):**
   - Yanlış yaptığın veya okurken ★ ile işaretlediğin kelimeleri hafızada tutar ve sonraki testlerde **öncelikli olarak tekrar karşına çıkarır** (art arda 2 doğru cevaba kadar unutulanlar havuzunda takip eder).
   - EN→TR anlam, cümle içi boşluk doldurma (*cloze*) ve eş anlamlı (*synonym*) soru tipleri.
-- **Mini-YDS Denemeleri (Üst Modül):**
-  - **12 kademeli deneme** (60–65 YDS'den 85+ YDS'ye), her denemede ÖSYM YDS'deki **12 resmi soru türünün her birinden 1 soru** (toplam 144 soru, detaylı Türkçe çözümlü) + soru türü bazlı başarı analizi.
+- **300 Gömülü ÖSYM Okuma Sorusu:** 60 gündeki her parçanın altında o parçaya özel 1 adet 5 şıklı ÖSYM okuma-anlama sorusu ve Türkçe çözümü bulunur.
+- **⚡ Altın 3'lü & 12 Soru Taktiği Modülü:**
+  - 180 soruluk Bağlaç (60), Edat & Gramer (60) ve Phrasal Verb (60) hız matkabı.
+  - 8 gruplu Bağlaç Tablosu (`+Cümle` vs `+İsim/V-ing`), 75 Edat Kalıbı ve 90 Phrasal Verb aranabilir cep rehberi.
+  - 12 resmi ÖSYM soru türünün her biri için çözüm algoritması ve en sık düşülen sınav tuzağı.
+- **🎯 YDS Denemeleri (Mini-YDS + Büyük Denemeler & 80 Soruluk Maraton):**
+  - **12 Mini-YDS** (her biri 12 resmi soru türünden 1 soru · 144 soru).
+  - **3 Büyük Kamp Denemesi** (her biri 40 soru · 90 dk · `Net × 2,5`) + **2 Tam YDS Maratonu** (80 soru · 180 dk · `Net × 1,25`).
+- **📕 Yanlışlarım (Hata Defteri) & Canlı 70+ Koçluk:**
+  - Okuma, matkap ve denemelerde yanlış yapılan tüm sorular otomatik olarak şifreli Git hafızasına kaydedilir; doğru çözülene kadar tekrar sorulur.
+  - Günlük seri (streak), canlı tahmini YDS puanı ve en yüksek getirili sonraki adım önerisi.
 - **Tam AES-256-GCM İçerik & Giriş Şifrelemesi:**
   - Tüm 300 okuma parçası, 2.400 kelime ve 144 Mini-YDS sorusu **PBKDF2-SHA256 (250.000 tur) + AES-256-GCM** ile şifrelenmiştir (`data/*.enc.js`).
   - Giriş şifresi kodda yer almaz; doğru şifre girilmeden ne siteden ne de public GitHub reposundan içerikler okunamaz.

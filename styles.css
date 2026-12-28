@@ -460,8 +460,201 @@ body {
   border-top: 4px solid var(--amber);
 }
 
+.special-golden {
+  border-top: 4px solid var(--primary);
+}
+
 .special-mini {
   border-top: 4px solid var(--indigo);
+}
+
+.special-mistakes {
+  border-top: 4px solid var(--danger);
+}
+
+.special-mistakes .special-card-foot .arrow {
+  color: var(--danger);
+}
+
+.hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.coach-strip {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Embedded Passage ÖSYM Question Box */
+.pq-box {
+  margin-top: 14px;
+  border: 1px solid color-mix(in srgb, var(--indigo) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.pq-toggle-head {
+  width: 100%;
+  border: none;
+  background: color-mix(in srgb, var(--indigo-soft) 55%, var(--bg));
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 800;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pq-body {
+  padding: 14px 13px;
+  border-top: 1px solid var(--border);
+  display: none;
+}
+
+.pq-body.open {
+  display: block;
+}
+
+/* Golden Trio Reference Cards & Tactics */
+.guide-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 15px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow);
+}
+
+.guide-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.guide-col-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.guide-col-box h4 {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}
+
+.guide-col-box ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.guide-tip {
+  background: var(--amber-soft);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 0.82rem;
+  margin-top: 6px;
+}
+
+.ref-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 9px;
+}
+
+.ref-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+}
+
+.ref-item strong {
+  color: var(--primary);
+  font-size: 0.92rem;
+}
+
+.ref-item .ref-tr {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  margin: 2px 0 4px;
+}
+
+.ref-item .ref-ex {
+  display: block;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* Major Exam Number Strip */
+.q-num-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 14px;
+  max-height: 82px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.q-num-dot {
+  width: 30px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.q-num-dot.answered {
+  background: var(--indigo-soft);
+  border-color: var(--indigo);
+  color: var(--indigo);
+}
+
+.q-num-dot.current {
+  background: var(--indigo);
+  border-color: var(--indigo);
+  color: #FFFFFF;
+}
+
+@media (max-width: 680px) {
+  .guide-cols {
+    grid-template-columns: 1fr;
+  }
 }
 
 .special-card-head {

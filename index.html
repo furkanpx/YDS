@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body class="vault-locked">
   <!-- Full-Screen Encrypted Entrance Gate (AES-256-GCM Content Lock) -->
@@ -72,7 +72,11 @@
       <div class="progress-banner">
         <div class="progress-banner-top">
           <div>
-            <span class="eyebrow">KAMP İLERLEMEN</span>
+            <div class="hero-pills">
+              <span class="eyebrow" style="margin:0;">KAMP İLERLEMEN</span>
+              <span class="badge badge-warn" id="homeStreakPill">🔥 0 gün seri</span>
+              <span class="badge badge-indigo" id="homeEstScorePill">🎯 Hedef: 70+ YDS</span>
+            </div>
             <h1 class="hero-title">Hedef: 60'tan 85+ YDS'ye</h1>
           </div>
           <button class="btn btn-primary btn-sm" id="btnResumeDay">Gün 1'e Başla →</button>
@@ -98,9 +102,12 @@
             <span class="stat-lbl">Ezberlenen Kelime</span>
           </div>
         </div>
+        <div class="coach-strip" id="homeCoachTip" role="button" tabindex="0">
+          🎯 70+ Önerisi: Gün 1'in 5 parçasını ve parça sorularını çözerek başla →
+        </div>
       </div>
 
-      <!-- TOP 2 SPECIAL MODULES: Kelime Tekrarı Testi + Mini-YDS -->
+      <!-- TOP 4 CLEAN MODULES (2x2 Grid) -->
       <div class="special-modules-grid">
         <article class="special-card special-vocab" id="cardOpenVocab" role="button" tabindex="0">
           <div class="special-card-head">
@@ -108,23 +115,49 @@
             <span class="badge badge-warn" id="badgeVocabDue">Hazır</span>
           </div>
           <h2>Kelime Tekrarı Testi</h2>
-          <p>Unuttuğun ve yanlış yaptığın kelimeleri akıllı öncelikle tekrar sorar; üst üste bilene kadar takip eder.</p>
+          <p>Unuttuğun kelimeleri öncelikli tekrar sorar; art arda bilene kadar takip eder.</p>
           <div class="special-card-foot">
-            <span id="vocabCardMeta">Akıllı aralıklı tekrar · A–E şıklı</span>
+            <span id="vocabCardMeta">Akıllı aralıklı tekrar · A–E</span>
             <span class="arrow">Teste Gir →</span>
+          </div>
+        </article>
+
+        <article class="special-card special-golden" id="cardOpenGolden" role="button" tabindex="0">
+          <div class="special-card-head">
+            <span class="special-icon">⚡</span>
+            <span class="badge badge-primary" id="badgeGoldenStats">180 Soru + Rehber</span>
+          </div>
+          <h2>Altın 3'lü &amp; Taktikler</h2>
+          <p>Bağlaç, Edat ve Phrasal Verb hız matkabı + cep tabloları + 12 soru türü çözüm stratejisi.</p>
+          <div class="special-card-foot">
+            <span id="goldenCardMeta">İlk 26 sorudan +10 puan odağı</span>
+            <span class="arrow">Çalış →</span>
           </div>
         </article>
 
         <article class="special-card special-mini" id="cardOpenMiniYds" role="button" tabindex="0">
           <div class="special-card-head">
             <span class="special-icon">🎯</span>
-            <span class="badge badge-indigo" id="badgeMiniStats">12 Soru Türü</span>
+            <span class="badge badge-indigo" id="badgeMiniStats">Mini &amp; Büyük</span>
           </div>
-          <h2>Mini-YDS Denemeleri</h2>
-          <p>Gerçek ÖSYM YDS'deki 12 soru türünün her birinden 1'er soru çöz; hangi soru türünde eksiksin anında gör.</p>
+          <h2>YDS Denemeleri</h2>
+          <p>12 Mini-YDS (12 soru) + 3 Büyük Deneme (40 soru · 90 dk) ve Tam 80 Soruluk Maraton.</p>
           <div class="special-card-foot">
-            <span id="miniCardMeta">12 kademeli deneme · 60 → 85+</span>
+            <span id="miniCardMeta">12 soru türü analizli · 60 → 85+</span>
             <span class="arrow">Sınava Gir →</span>
+          </div>
+        </article>
+
+        <article class="special-card special-mistakes" id="cardOpenMistakes" role="button" tabindex="0">
+          <div class="special-card-head">
+            <span class="special-icon">📕</span>
+            <span class="badge badge-danger" id="badgeMistakesCount">0 yanlış</span>
+          </div>
+          <h2>Yanlışlarım (Hata Defteri)</h2>
+          <p>Okuma, matkap ve denemelerde yanlış yaptığın soruları toplar; doğru çözene kadar tekrar sorar.</p>
+          <div class="special-card-foot">
+            <span id="mistakesCardMeta">Aynı tuzağa sınavda düşme</span>
+            <span class="arrow">Tekrarla →</span>
           </div>
         </article>
       </div>
@@ -173,13 +206,31 @@
       <div id="vocabRoot"></div>
     </section>
 
-    <!-- ==================== VIEW 4: MINI-YDS ==================== -->
+    <!-- ==================== VIEW 4: MINI-YDS & MAJOR EXAMS ==================== -->
     <section id="viewMiniYds" class="view">
       <div class="view-nav-bar">
         <button class="btn btn-ghost btn-sm" id="btnMiniBack">← Kamp Haritası</button>
-        <span class="view-nav-title">🎯 Mini-YDS (12 Soru Türü)</span>
+        <span class="view-nav-title">🎯 YDS Denemeleri</span>
       </div>
       <div id="miniYdsRoot"></div>
+    </section>
+
+    <!-- ==================== VIEW 5: GOLDEN TRIO & TACTICS ==================== -->
+    <section id="viewGolden" class="view">
+      <div class="view-nav-bar">
+        <button class="btn btn-ghost btn-sm" id="btnGoldenBack">← Kamp Haritası</button>
+        <span class="view-nav-title">⚡ Altın 3'lü &amp; 12 Taktik</span>
+      </div>
+      <div id="goldenRoot"></div>
+    </section>
+
+    <!-- ==================== VIEW 6: MISTAKE NOTEBOOK ==================== -->
+    <section id="viewMistakes" class="view">
+      <div class="view-nav-bar">
+        <button class="btn btn-ghost btn-sm" id="btnMistakesBack">← Kamp Haritası</button>
+        <span class="view-nav-title">📕 Yanlışlarım (Hata Defteri)</span>
+      </div>
+      <div id="mistakesRoot"></div>
     </section>
   </main>
 
@@ -340,11 +391,11 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Encrypted Vault & Data Bundles (AES-256-GCM encrypted; zero plaintext in public repo!) -->
-  <script src="data/vault.js?v=4"></script>
-  <script src="data/catalog.enc.js?v=4"></script>
-  <script src="data/vocab_pool.enc.js?v=4"></script>
-  <script src="data/mini_yds.enc.js?v=4"></script>
-  <script src="sync.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="data/vault.js?v=5"></script>
+  <script src="data/catalog.enc.js?v=5"></script>
+  <script src="data/vocab_pool.enc.js?v=5"></script>
+  <script src="data/mini_yds.enc.js?v=5"></script>
+  <script src="sync.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
