@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F766E" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>60 Günlük YDS Kampı · 60 → 85+ YDS</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=4" />
+</head>
+<body class="vault-locked">
+  <!-- Full-Screen Encrypted Entrance Gate (AES-256-GCM Content Lock) -->
+  <div class="gate-screen" id="gateScreen" aria-hidden="false">
+    <div class="gate-card">
+      <div class="brand-mark gate-logo">YDS</div>
+      <span class="eyebrow" style="margin-bottom:4px;">AES-256-GCM TAM ŞİFRELİ KAMP</span>
+      <h1>60 Günlük YDS Kampı</h1>
+      <p class="muted small" style="margin-bottom:16px;">300 akademik parça, 2.400 kelime ve 12 Mini-YDS denemesi şifrelidir. Devam etmek için giriş şifresini gir.</p>
+
+      <div class="input-with-btns" style="margin-bottom:10px;">
+        <input type="password" id="gatePassInput" class="text-input" placeholder="Giriş şifresi..." autocomplete="current-password" />
+        <button type="button" class="icon-btn" id="btnGateToggleVis" title="Şifreyi Göster / Gizle" aria-label="Şifreyi Göster veya Gizle">👁️</button>
+      </div>
+
+      <label class="check-row" style="justify-content:center;margin-bottom:12px;">
+        <input type="checkbox" id="chkGateRemember" checked />
+        <span>Bu cihazda oturumu hatırla (telefonda her gün sormasın)</span>
+      </label>
+
+      <button class="btn btn-primary" id="btnGateUnlock" style="width:100%;">🔓 Şifreyi Çöz ve Giriş Yap</button>
+      <p class="sync-msg" id="gateErrMsg"></p>
+    </div>
+  </div>
+
+  <!-- Sticky Top Navigation -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <button class="brand-btn" id="btnHome" aria-label="Ana Sayfaya Dön">
+        <span class="brand-mark">YDS</span>
+        <span class="brand-text">
+          <strong>60 Günlük Kamp</strong>
+          <small>60 → 85+ YDS · 300 Parça</small>
+        </span>
+      </button>
+
+      <div class="topbar-actions">
+        <span class="pill-stat" id="topProgressPill" title="Tamamlanan Gün">0/60 Gün</span>
+        <button class="icon-btn sync-btn" id="btnSyncModal" title="Şifreli Git Hafıza ve Senkronizasyon" aria-label="Şifreli Git Hafıza ve Senkronizasyon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span class="sync-indicator" id="syncDotIndicator"></span>
+        </button>
+        <button class="icon-btn" id="btnLockVault" title="Çıkış Yap / Uygulamayı Kilitle" aria-label="Uygulamayı Kilitle" style="display:none;">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+        </button>
+        <button class="icon-btn" id="btnTheme" title="Koyu / Açık Tema" aria-label="Tema Değiştir">
+          <svg id="iconSun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg id="iconMoon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="appRoot">
+    <!-- ==================== VIEW 1: HOME / DASHBOARD ==================== -->
+    <section id="viewHome" class="view active">
+      <!-- Progress Overview Strip -->
+      <div class="progress-banner">
+        <div class="progress-banner-top">
+          <div>
+            <span class="eyebrow">KAMP İLERLEMEN</span>
+            <h1 class="hero-title">Hedef: 60'tan 85+ YDS'ye</h1>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnResumeDay">Gün 1'e Başla →</button>
+        </div>
+        <div class="progress-bar-track" aria-label="Genel kamp ilerlemesi">
+          <div class="progress-bar-fill" id="homeProgressBar" style="width: 0%"></div>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-val" id="statDays">0 / 60</span>
+            <span class="stat-lbl">Tamamlanan Gün</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-val" id="statPassages">0 / 300</span>
+            <span class="stat-lbl">Okunan Parça</span>
+          </div>
+          <div class="stat-box stat-box-warn" id="statForgottenBox" role="button" tabindex="0">
+            <span class="stat-val" id="statForgotten">0</span>
+            <span class="stat-lbl">Unutulan Kelime</span>
+          </div>
+          <div class="stat-box stat-box-ok">
+            <span class="stat-val" id="statMastered">0</span>
+            <span class="stat-lbl">Ezberlenen Kelime</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TOP 2 SPECIAL MODULES: Kelime Tekrarı Testi + Mini-YDS -->
+      <div class="special-modules-grid">
+        <article class="special-card special-vocab" id="cardOpenVocab" role="button" tabindex="0">
+          <div class="special-card-head">
+            <span class="special-icon">🧠</span>
+            <span class="badge badge-warn" id="badgeVocabDue">Hazır</span>
+          </div>
+          <h2>Kelime Tekrarı Testi</h2>
+          <p>Unuttuğun ve yanlış yaptığın kelimeleri akıllı öncelikle tekrar sorar; üst üste bilene kadar takip eder.</p>
+          <div class="special-card-foot">
+            <span id="vocabCardMeta">Akıllı aralıklı tekrar · A–E şıklı</span>
+            <span class="arrow">Teste Gir →</span>
+          </div>
+        </article>
+
+        <article class="special-card special-mini" id="cardOpenMiniYds" role="button" tabindex="0">
+          <div class="special-card-head">
+            <span class="special-icon">🎯</span>
+            <span class="badge badge-indigo" id="badgeMiniStats">12 Soru Türü</span>
+          </div>
+          <h2>Mini-YDS Denemeleri</h2>
+          <p>Gerçek ÖSYM YDS'deki 12 soru türünün her birinden 1'er soru çöz; hangi soru türünde eksiksin anında gör.</p>
+          <div class="special-card-foot">
+            <span id="miniCardMeta">12 kademeli deneme · 60 → 85+</span>
+            <span class="arrow">Sınava Gir →</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- 60-DAY MODULE GRID -->
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">60 Günlük Modüller</h2>
+          <p class="section-sub">Her güne dokunduğunda yalnızca o günün 5 akademik parçası, cümle eşleştirmesi ve kelime pratiği açılır.</p>
+        </div>
+      </div>
+
+      <div class="phase-tabs" id="phaseTabs" role="tablist">
+        <button class="tab-pill active" data-phase="all">Tümü (60)</button>
+        <button class="tab-pill" data-phase="1">Faz 1 · 60–70 (1–20)</button>
+        <button class="tab-pill" data-phase="2">Faz 2 · 70–78 (21–40)</button>
+        <button class="tab-pill" data-phase="3">Faz 3 · 78–85+ (41–60)</button>
+      </div>
+
+      <div class="days-grid" id="daysGrid">
+        <!-- Populated by JS from catalog -->
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: SINGLE DAY MODULE ==================== -->
+    <section id="viewDay" class="view">
+      <div class="view-nav-bar">
+        <button class="btn btn-ghost btn-sm" id="btnDayBack">← Kamp Haritası</button>
+        <div class="day-nav-arrows">
+          <button class="btn btn-outline btn-sm" id="btnPrevDay">← Önceki</button>
+          <button class="btn btn-outline btn-sm" id="btnNextDay">Sonraki →</button>
+        </div>
+      </div>
+
+      <div id="dayContentRoot">
+        <!-- Populated dynamically when Day N is opened -->
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: VOCABULARY REVIEW TEST ==================== -->
+    <section id="viewVocab" class="view">
+      <div class="view-nav-bar">
+        <button class="btn btn-ghost btn-sm" id="btnVocabBack">← Kamp Haritası</button>
+        <span class="view-nav-title">🧠 Akıllı Kelime Tekrarı</span>
+      </div>
+      <div id="vocabRoot"></div>
+    </section>
+
+    <!-- ==================== VIEW 4: MINI-YDS ==================== -->
+    <section id="viewMiniYds" class="view">
+      <div class="view-nav-bar">
+        <button class="btn btn-ghost btn-sm" id="btnMiniBack">← Kamp Haritası</button>
+        <span class="view-nav-title">🎯 Mini-YDS (12 Soru Türü)</span>
+      </div>
+      <div id="miniYdsRoot"></div>
+    </section>
+  </main>
+
+  <!-- Inline Word Popover / Bottom Sheet -->
+  <div class="sheet-backdrop" id="wordSheetBackdrop" aria-hidden="true">
+    <div class="word-sheet" id="wordSheet" role="dialog" aria-modal="true">
+      <div class="word-sheet-handle"></div>
+      <div class="word-sheet-head">
+        <div>
+          <span class="word-pos" id="wsPos">verb</span>
+          <h3 id="wsWord">consolidate</h3>
+        </div>
+        <button class="icon-btn" id="wsClose" aria-label="Kapat">✕</button>
+      </div>
+      <p class="ws-tr" id="wsTr">pekiştirmek, sağlamlaştırmak</p>
+      <p class="ws-syn" id="wsSyn"></p>
+      <p class="ws-example" id="wsExample"></p>
+      <div class="ws-meta" id="wsMemoryStatus"></div>
+      <div class="ws-actions">
+        <button class="btn btn-warn" id="wsMarkForgot">★ Unuttum · Tekrara Ekle</button>
+        <button class="btn btn-ok" id="wsMarkKnown">✓ Biliyorum</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Optional Opening Passphrase Lock Overlay -->
+  <div class="lock-overlay" id="lockOverlay" aria-hidden="true">
+    <div class="lock-card">
+      <div class="brand-mark" style="margin:0 auto 12px;width:52px;height:52px;font-size:1.1rem;">🔒</div>
+      <h2>YDS Kampı Kilitli</h2>
+      <p class="muted small">Şifreli ilerlemeni açmak için kişisel parolanı gir.</p>
+      <input type="password" id="lockPassInput" class="text-input" placeholder="Şifreleme parolan..." autocomplete="current-password" />
+      <p class="sync-msg" id="lockErrMsg"></p>
+      <button class="btn btn-primary" id="btnUnlockApp" style="width:100%;margin-top:8px;">🔓 Kilidi Aç</button>
+    </div>
+  </div>
+
+  <!-- Encrypted Git Sync & Backup Modal -->
+  <div class="modal-backdrop" id="syncModalBackdrop" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+      <div class="modal-head">
+        <h3 id="syncModalTitle">🔒 Şifreli Git Hafıza (AES-256-GCM)</h3>
+        <button class="icon-btn" id="btnCloseSync" aria-label="Kapat">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="sync-status-card">
+          <div class="sync-dot"></div>
+          <div>
+            <strong>Public Repo Uyumlu Uçtan Uca Şifreleme</strong>
+            <p class="muted" id="syncLocalMeta">İlerleme verin tarayıcıda AES-256-GCM ile şifrelenip Git reposuna yalnızca okunamaz şifreli JSON olarak kaydedilir.</p>
+          </div>
+        </div>
+
+        <div class="modal-tabs" id="syncTabs" role="tablist">
+          <button class="tab-pill active" data-stab="git">🔒 Git Takibi</button>
+          <button class="tab-pill" data-stab="pair">📱 Telefona Aktar</button>
+          <button class="tab-pill" data-stab="local">💾 Yerel Yedek</button>
+        </div>
+
+        <!-- TAB 1: DIRECT ENCRYPTED GIT REPO SYNC -->
+        <div class="sync-tab-pane active" id="stab_git">
+          <div class="two-col">
+            <label class="field-label"><span>GitHub Kullanıcı Adı</span>
+              <input type="text" id="ghOwnerInput" class="text-input" placeholder="furkanpx" autocomplete="off" />
+            </label>
+            <label class="field-label"><span>Public Repo Adı</span>
+              <input type="text" id="ghRepoInput" class="text-input" placeholder="YDS" autocomplete="off" />
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field-label"><span>Branch</span>
+              <input type="text" id="ghBranchInput" class="text-input" value="main" autocomplete="off" />
+            </label>
+            <label class="field-label"><span>Şifreli İlerleme Dosyası</span>
+              <input type="text" id="ghPathInput" class="text-input" value="progress/yds-progress.enc.json" autocomplete="off" />
+            </label>
+          </div>
+
+          <label class="field-label"><span>GitHub Fine-Grained Token <small class="muted">(yalnızca bu repo: Contents Read &amp; Write)</small></span>
+            <div class="input-with-btns">
+              <input type="password" id="ghTokenInput" class="text-input" placeholder="github_pat_... (sadece bu tarayıcıda saklanır)" autocomplete="new-password" spellcheck="false" autocapitalize="off" />
+              <button type="button" class="icon-btn" id="btnToggleTokenVis" title="Token'ı Göster / Gizle" aria-label="Token'ı Göster veya Gizle">👁️</button>
+              <button type="button" class="icon-btn" id="btnClearToken" title="Token'ı Temizle" aria-label="Token'ı Temizle">✕</button>
+            </div>
+            <span class="token-hint" id="ghTokenHint"></span>
+          </label>
+
+          <label class="field-label"><span>Kişisel Şifreleme Parolası <small class="muted">(AES-256-GCM · Git'e asla gönderilmez)</small></span>
+            <input type="password" id="ghPassInput" class="text-input" placeholder="En az 4 karakter güçlü bir parola..." autocomplete="new-password" />
+          </label>
+
+          <div class="check-group">
+            <label class="check-row"><input type="checkbox" id="chkAutoSync" /> <span><strong>Otomatik Git Commit:</strong> Gün, kelime testi veya Mini-YDS bitince şifreli kaydet</span></label>
+            <label class="check-row"><input type="checkbox" id="chkRememberPass" checked /> <span>Bu cihazda parolayı hatırla (telefonda günlük rahat kullanım)</span></label>
+            <label class="check-row"><input type="checkbox" id="chkLockOnStart" /> <span>Uygulama açılışında parola kilidi sor</span></label>
+          </div>
+
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="btn btn-primary btn-sm" id="btnGhPush">🔒 Şifrele &amp; Git'e Kaydet</button>
+            <button class="btn btn-outline btn-sm" id="btnGhPull">🔓 Git'ten Çek &amp; Çöz</button>
+            <button class="btn btn-outline btn-sm" id="btnGhTest">🧪 Token Test</button>
+            <button class="btn btn-outline btn-sm" id="btnGhHistory">🕒 Geçmiş</button>
+          </div>
+          <p class="sync-msg" id="ghSyncMsg"></p>
+          <div id="ghHistoryList" class="history-list"></div>
+        </div>
+
+        <!-- TAB 2: PC -> PHONE ENCRYPTED SETUP PAIRING -->
+        <div class="sync-tab-pane" id="stab_pair">
+          <p class="muted small">Arkadaşının telefonuna uzun GitHub token'ı yazdırmadan 10 saniyede bağla: Ayarların <strong>parolanla AES-256-GCM şifrelenir</strong>; WhatsApp'tan kodu at, parolayı ayrıca söyle.</p>
+
+          <div class="pair-box">
+            <h4>1. PC'den Şifreli Kurulum Kodu Üret</h4>
+            <p class="muted small">Önce "Git Takibi" sekmesine repo, token ve parolayı gir; sonra buradan şifreli kurulum kodu üret.</p>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm" id="btnMakeSetupCode">🔐 Şifreli Kod Üret</button>
+              <button class="btn btn-outline btn-sm" id="btnCopySetupCode">📋 Kodu Kopyala</button>
+            </div>
+            <textarea id="setupCodeOutput" class="text-input" rows="3" readonly placeholder="Üretilen YDSSETUP1:... kodu burada görünür" style="margin-top:8px;font-size:0.78rem;"></textarea>
+          </div>
+
+          <div class="pair-box" style="margin-top:12px;">
+            <h4>2. Telefonda Kodu Yapıştır &amp; Bağla</h4>
+            <textarea id="setupCodeInput" class="text-input" rows="2" placeholder="YDSSETUP1:... şifreli kurulum kodunu buraya yapıştır" style="font-size:0.78rem;"></textarea>
+            <input type="password" id="setupPassInput" class="text-input" placeholder="Şifreleme parolası" style="margin-top:8px;" />
+            <button class="btn btn-indigo btn-sm" id="btnApplySetupCode" style="margin-top:8px;">📱 Bağla ve Git'ten İlerlemeyi Çek</button>
+          </div>
+          <p class="sync-msg" id="pairSyncMsg"></p>
+        </div>
+
+        <!-- TAB 3: LOCAL / ENCRYPTED BACKUP -->
+        <div class="sync-tab-pane" id="stab_local">
+          <p class="muted small">Git bağlantısı olmadan da ilerlemeni şifreli <code>.enc.json</code> veya düz <code>.json</code> olarak yedekleyebilirsin.</p>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" id="btnExportEncJson">🔒 Şifreli Yedek İndir</button>
+            <button class="btn btn-outline btn-sm" id="btnExportJson">⬇ Düz JSON İndir</button>
+            <label class="btn btn-outline btn-sm file-btn">
+              ⬆ Yedek Yükle
+              <input type="file" id="inputImportJson" accept=".json,application/json" hidden />
+            </label>
+            <button class="btn btn-outline btn-sm" id="btnCopyCode">📋 Kodu Kopyala</button>
+          </div>
+          <div class="paste-restore">
+            <textarea id="pasteCodeInput" class="text-input" rows="2" placeholder="Yedek kodunu veya şifreli JSON'u buraya yapıştır..."></textarea>
+            <button class="btn btn-outline btn-sm" id="btnRestoreCode">Kodu Yükle</button>
+          </div>
+          <div class="sync-section danger-zone" style="margin-top:14px;">
+            <button class="btn btn-danger-ghost btn-sm" id="btnResetAll">Tüm Yerel İlerlemeyi Sıfırla</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Encrypted Vault & Data Bundles (AES-256-GCM encrypted; zero plaintext in public repo!) -->
+  <script src="data/vault.js?v=4"></script>
+  <script src="data/catalog.enc.js?v=4"></script>
+  <script src="data/vocab_pool.enc.js?v=4"></script>
+  <script src="data/mini_yds.enc.js?v=4"></script>
+  <script src="sync.js?v=4"></script>
+  <script src="app.js?v=4"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Yerel gizli dosyalar ve sistem dosyaları asla repoya girmesin
+.env
+*.secret
+*.key
+.DS_Store
+Thumbs.db
