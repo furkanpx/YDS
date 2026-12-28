@@ -1,0 +1,11 @@
+{
+  "app": "yds-60-gun-kampi",
+  "version": 1,
+  "alg": "AES-256-GCM",
+  "kdf": "PBKDF2-SHA256",
+  "iterations": 250000,
+  "salt": "881YF0WWfv3vJvT6BmRnWA==",
+  "iv": "veOhq3bV+KqzUTIM",
+  "ciphertext": "Pk/FNM/FxewxA23nKpcUaE3KDRsw/S73Pm8aCv3cOeljyBMmupWavI3UyQcvTVEILpw0vrwCnxd4JDQAoeQQTSyHSM17f458D56LelDJVMTx8wVHs1wdsPijJ8uolQSFho0+C1lduSzGbsb3qgNbIcCYn08sm0ht5s+72+7CHhnVDVon3KmnKifWDn/e515vBe2vhQVny8w9xVsejOTQVvfH2IoRb9JYdxhDcJpVj6NgpSKdc+r6vHkEZw==",
+  "updatedAt": "2026-12-28T19:35:17.615Z"
+}
